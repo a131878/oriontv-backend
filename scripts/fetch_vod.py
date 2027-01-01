@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""抓取 360 资源公开采集接口，生成 GitHub Pages 静态数据 docs/data/list.json"""
+"""抓取 sources.json 中配置的所有公开采集接口，生成 GitHub Pages 静态数据 docs/data/list.json"""
+import hashlib
 import json
 import sys
 import time
@@ -7,22 +8,27 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
-API = "https://360zy.com/api.php/provide/vod"
 UA = (
     "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
 )
 ROOT = Path(__file__).resolve().parent.parent
+SOURCES_FILE = ROOT / "docs" / "data" / "sources.json"
 OUT = ROOT / "docs" / "data" / "list.json"
 
+DEFAULT_SOURCES = [
+    {"name": "360资源", "api": "https://360zy.com/api.php/provide/vod", "pages": 30, "enabled": True},
+]
+MAX_PAGES = 40
+MAX_EPISODES = 120
+MAX_SOURCE_ITEMS = 320
+MAX_ITEMS = 1200
 GROUPS = [
     {"id": 1, "name": "电影"},
     {"id": 2, "name": "连续剧"},
     {"id": 3, "name": "综艺"},
     {"id": 4, "name": "动漫"},
 ]
-LATEST_PAGES = 30
-MAX_EPISODES = 120
 BAN_GROUP_IDS = {5, 17, 18, 41}
 BAN_WORDS = [
     "伦理", "福利", "里番", "门事件", "萝莉", "制服诱惑", "国产传媒",
@@ -72,7 +78,7 @@ def bad(text):
     return any(w.lower() in t for w in BAN_WORDS)
 
 
-def make_item(it, group_id):
+def make_item(it, group_id, src_key, src_name):
     name = str(it.get("vod_name") or "").strip()
     if not name or bad(name):
         return None
@@ -85,56 +91,115 @@ def make_item(it, group_id):
     pic = str(it.get("vod_pic") or it.get("vod_pic_thumb") or "")
     if pic:
         pic = pic.replace("https://", "//").replace("http://", "//")
+    vid = str(it.get("vod_id") or "")
+    if not vid:
+        return None
     return {
-        "i": str(it.get("vod_id") or ""),
+        "i": src_key + "-" + vid,
         "t": name,
         "p": pic,
         "r": str(it.get("vod_remarks") or ""),
         "y": str(it.get("vod_year") or ""),
         "g": group_id,
         "c": type_name,
+        "s": src_name,
         "e": eps,
     }
 
 
-def fetch_latest():
+def fetch_source(src):
+    name = str(src.get("name") or "").strip() or "未命名源"
+    api = str(src.get("api") or "").strip().rstrip("/")
+    try:
+        pages = int(src.get("pages") or 10)
+    except Exception:  # noqa: BLE001
+        pages = 10
+    pages = max(1, min(MAX_PAGES, pages))
+    key = hashlib.md5(api.encode("utf-8")).hexdigest()[:4]
     items = []
-    for pg in range(1, LATEST_PAGES + 1):
-        data = http_json(f"{API}?ac=videolist&pg={pg}&limit=20")
+    seen = set()
+    err = ""
+    if not api.startswith("http"):
+        return items, {"name": name, "api": api, "items": 0, "pages": 0, "error": "接口地址无效"}
+    for pg in range(1, pages + 1):
+        data = http_json(f"{api}?ac=videolist&pg={pg}&limit=20")
         if not data:
+            if pg == 1:
+                err = "接口请求失败"
             break
-        for it in data.get("list") or []:
+        lst = data.get("list") or []
+        if not lst:
+            break
+        for it in lst:
             try:
                 gid = int(it.get("type_id_1"))
             except Exception:  # noqa: BLE001
                 continue
             if gid in BAN_GROUP_IDS or gid not in (1, 2, 3, 4):
                 continue
-            item = make_item(it, gid)
-            if item:
-                items.append(item)
-    return items
+            item = make_item(it, gid, key, name)
+            if not item or item["i"] in seen:
+                continue
+            seen.add(item["i"])
+            items.append(item)
+            if len(items) >= MAX_SOURCE_ITEMS:
+                break
+        if len(items) >= MAX_SOURCE_ITEMS:
+            break
+        time.sleep(0.15)
+    stat = {"name": name, "api": api, "items": len(items), "pages": pages, "error": err}
+    return items, stat
+
+
+def load_sources():
+    try:
+        data = json.loads(SOURCES_FILE.read_text(encoding="utf-8"))
+        arr = data.get("sources") if isinstance(data, dict) else data
+        if isinstance(arr, list) and arr:
+            return arr
+    except Exception as e:  # noqa: BLE001
+        print("sources.json read failed:", e, file=sys.stderr)
+    return DEFAULT_SOURCES
 
 
 def main():
-    seen = {}
-    for it in fetch_latest():
-        if it["i"] not in seen:
-            seen[it["i"]] = it
+    sources = [s for s in load_sources() if isinstance(s, dict) and s.get("enabled", True)]
+    all_items = []
+    seen = set()
+    stats = []
+    for src in sources:
+        items, stat = fetch_source(src)
+        stats.append(stat)
+        for it in items:
+            if it["i"] in seen:
+                continue
+            seen.add(it["i"])
+            all_items.append(it)
+            if len(all_items) >= MAX_ITEMS:
+                break
+        if len(all_items) >= MAX_ITEMS:
+            print("reached MAX_ITEMS, stop early", file=sys.stderr)
+            break
 
-    items = sorted(seen.values(), key=lambda x: x["i"], reverse=True)
+    if not all_items and OUT.exists():
+        # 全部源失败时保留旧数据，避免页面变空
+        print("no items fetched, keep old data", file=sys.stderr)
+        sys.exit(0)
+
     payload = {
         "updated": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
-        "source": "360资源",
         "groups": [{"id": g["id"], "name": g["name"]} for g in GROUPS],
-        "items": items,
+        "stats": stats,
+        "items": all_items,
     }
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(
         json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
         encoding="utf-8",
     )
-    print("items:", len(items), "size:", OUT.stat().st_size, "bytes")
+    print("items:", len(all_items), "size:", OUT.stat().st_size, "bytes")
+    for s in stats:
+        print(f"  - {s['name']}: {s['items']} items (pages={s['pages']}) {s['error']}")
 
 
 if __name__ == "__main__":

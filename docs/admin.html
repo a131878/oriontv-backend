@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<meta name="theme-color" content="#0b0d12" />
+<title>OrionTV 源管理后台</title>
+<style>
+:root{--bg:#0b0d12;--panel:#141824;--line:#232838;--txt:#e8ebf2;--sub:#8b93a7;--acc:#e5484d;--ok:#3fb950}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif}
+.wrap{max-width:860px;margin:0 auto;padding:16px 14px 60px}
+.top{display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap}
+.top h1{font-size:18px;margin:0;flex:1}
+.top a{color:var(--sub);font-size:13px;text-decoration:none}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:14px}
+.card h2{font-size:14px;margin:0 0 10px;color:var(--txt)}
+.hint{color:var(--sub);font-size:12px;line-height:1.6;margin:6px 0 0}
+.row{display:flex;align-items:center;gap:6px;margin-bottom:8px;flex-wrap:wrap}
+.row input[type=text],.row input[type=password],.row input[type=number]{background:#0d111a;border:1px solid var(--line);color:var(--txt);border-radius:8px;height:34px;padding:0 10px;font-size:13px;outline:none}
+.row input:focus{border-color:var(--acc)}
+.sname{width:110px}
+.sapi{flex:1;min-width:180px}
+.spages{width:64px}
+.scb{display:flex;align-items:center;gap:4px;color:var(--sub);font-size:12px;white-space:nowrap}
+.del{background:transparent;border:1px solid var(--line);color:var(--sub);border-radius:8px;height:34px;padding:0 10px;cursor:pointer}
+.del:hover{border-color:var(--acc);color:var(--acc)}
+button.btn{background:var(--acc);border:0;color:#fff;border-radius:8px;height:36px;padding:0 16px;font-size:13px;font-weight:600;cursor:pointer}
+button.btn.ghost{background:transparent;border:1px solid var(--line);color:var(--txt);font-weight:400}
+button.btn:disabled{opacity:.55;cursor:default}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+pre.log{background:#0d111a;border:1px solid var(--line);border-radius:8px;padding:10px;font-size:12px;color:var(--sub);white-space:pre-wrap;word-break:break-all;min-height:46px;max-height:220px;overflow:auto;margin:10px 0 0}
+.stat{font-size:12px;color:var(--sub);line-height:1.9}
+.stat b{color:var(--txt);font-weight:600}
+.err{color:#ff7b72}
+.ok{color:var(--ok)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <h1>OrionTV 源管理后台</h1>
+    <a href="./">← 返回播放页</a>
+  </div>
+
+  <div class="card">
+    <h2>GitHub 访问令牌</h2>
+    <div class="row">
+      <input type="password" id="token" class="sapi" placeholder="粘贴 fine-grained PAT（仅需本仓库 Contents 读写权限）" autocomplete="off" />
+      <button class="btn ghost" id="saveToken">保存令牌</button>
+    </div>
+    <p class="hint">
+      令牌只保存在你当前浏览器本地（localStorage），不会上传到除 GitHub API 以外的任何地方。
+      生成方式：GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens →
+      仅选择仓库 <b>a131878/oriontv-backend</b> → Repository permissions 只开 <b>Contents: Read and write</b>。
+    </p>
+  </div>
+
+  <div class="card">
+    <h2>视频源地址（保存后自动重新抓取，播放时直连源地址）</h2>
+    <div id="rows"></div>
+    <div class="actions">
+      <button class="btn ghost" id="addRow">+ 添加地址</button>
+      <button class="btn" id="saveBtn">保存并立即抓取</button>
+      <button class="btn ghost" id="reloadBtn">重新读取仓库配置</button>
+    </div>
+    <p class="hint">每个源：名称随意填；接口地址为 maccms 采集接口（形如 https://xxx/api.php/provide/vod）；抓取页数每页 20 条，建议 5~30 页，单源最多保留 320 部、总上限 1200 部。</p>
+  </div>
+
+  <div class="card">
+    <h2>当前状态</h2>
+    <div class="stat" id="stat">加载中…</div>
+    <pre class="log" id="log">就绪</pre>
+  </div>
+</div>
+
+<script>
+(function () {
+  var OWNER = "a131878", REPO = "oriontv-backend", BRANCH = "main";
+  var API = "https://api.github.com/repos/" + OWNER + "/" + REPO;
+  var RAW = "https://raw.githubusercontent.com/" + OWNER + "/" + REPO + "/" + BRANCH + "/";
+  var PAGE = "https://" + OWNER + ".github.io/" + REPO + "/";
+  var TOKEN_KEY = "orion_admin_token";
+
+  var $ = function (id) { return document.getElementById(id); };
+  var rowsEl = $("rows"), logEl = $("log"), statEl = $("stat"), tokenEl = $("token");
+  var sources = [], remoteSha = null, oldUpdated = "", busy = false;
+
+  tokenEl.value = localStorage.getItem(TOKEN_KEY) || "";
+
+  function log(msg, cls) {
+    var t = new Date().toLocaleTimeString();
+    logEl.innerHTML += (logEl.textContent && logEl.textContent !== "就绪" ? "\n" : "") +
+      '<span class="' + (cls || "") + '">[' + t + '] ' + esc(msg) + "</span>";
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+  function resetLog() { logEl.textContent = ""; }
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+
+  function renderRows() {
+    rowsEl.innerHTML = "";
+    sources.forEach(function (s, idx) {
+      var row = document.createElement("div");
+      row.className = "row";
+      row.innerHTML =
+        '<input class="sname" type="text" placeholder="名称" value="' + esc(s.name || "") + '" />' +
+        '<input class="sapi" type="text" placeholder="https://xxx/api.php/provide/vod" value="' + esc(s.api || "") + '" />' +
+        '<input class="spages" type="number" min="1" max="40" value="' + esc(s.pages || 10) + '" title="抓取页数" />' +
+        '<label class="scb"><input class="sen" type="checkbox"' + (s.enabled === false ? "" : " checked") + ' />启用</label>' +
+        '<button class="del" type="button">删除</button>';
+      var inputs = row.querySelectorAll("input");
+      inputs[0].addEventListener("input", function () { sources[idx].name = inputs[0].value; });
+      inputs[1].addEventListener("input", function () { sources[idx].api = inputs[1].value; });
+      inputs[2].addEventListener("input", function () { sources[idx].pages = parseInt(inputs[2].value, 10) || 1; });
+      inputs[3].addEventListener("change", function () { sources[idx].enabled = inputs[3].checked; });
+      row.querySelector(".del").addEventListener("click", function () {
+        sources.splice(idx, 1);
+        renderRows();
+      });
+      rowsEl.appendChild(row);
+    });
+    if (!sources.length) {
+      rowsEl.innerHTML = '<div class="hint">暂无地址，点下方“添加地址”新增。</div>';
+    }
+  }
+
+  function getToken() {
+    var t = tokenEl.value.trim();
+    if (t) localStorage.setItem(TOKEN_KEY, t);
+    return t;
+  }
+
+  function gh(path, method, body) {
+    var t = getToken();
+    var headers = { Accept: "application/vnd.github+json" };
+    if (t) headers.Authorization = "Bearer " + t;
+    var opts = { method: method || "GET", headers: headers, cache: "no-store" };
+    if (body) {
+      headers["Content-Type"] = "application/json";
+      opts.body = JSON.stringify(body);
+    }
+    return fetch(API + path + (path.indexOf("?") === -1 ? "?" : "&") + "t=" + Date.now(), opts).then(function (r) {
+      return r.text().then(function (txt) {
+        var data = null;
+        try { data = txt ? JSON.parse(txt) : null; } catch (e) {}
+        if (!r.ok) {
+          var msg = (data && data.message) || ("HTTP " + r.status);
+          throw new Error(msg);
+        }
+        return data;
+      });
+    });
+  }
+
+  function b64encode(str) {
+    var bytes = new TextEncoder().encode(str);
+    var bin = "";
+    for (var i = 0; i < bytes.length; i += 0x8000) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    }
+    return btoa(bin);
+  }
+  function b64decode(b64) {
+    var bin = atob((b64 || "").replace(/\s/g, ""));
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder().decode(bytes);
+  }
+
+  function fetchSources() {
+    return fetch(RAW + "docs/data/sources.json?t=" + Date.now(), { cache: "no-store" })
+      .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+      .catch(function () { return { sources: [{ name: "360资源", api: "https://360zy.com/api.php/provide/vod", pages: 30, enabled: true }] }; });
+  }
+
+  function loadAll() {
+    log("正在读取仓库配置…");
+    return Promise.all([
+      fetchSources(),
+      gh("/contents/docs/data/sources.json").catch(function () { return null; }),
+      fetch(RAW + "docs/data/list.json?t=" + Date.now(), { cache: "no-store" }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; })
+    ]).then(function (arr) {
+      var cfg = arr[0] || {};
+      sources = (cfg.sources || []).map(function (s) {
+        return { name: s.name || "", api: s.api || "", pages: s.pages || 10, enabled: s.enabled !== false };
+      });
+      remoteSha = arr[1] && arr[1].sha ? arr[1].sha : null;
+      oldUpdated = arr[2] && arr[2].updated ? arr[2].updated : "";
+      renderRows();
+      renderStat(arr[2]);
+      log("已读取 " + sources.length + " 个地址" + (remoteSha ? "" : "（未找到仓库文件，将新建）"), "ok");
+    }).catch(function (e) {
+      log("读取失败：" + e.message, "err");
+      renderRows();
+    });
+  }
+
+  function renderStat(d) {
+    if (!d) { statEl.innerHTML = "还没有数据"; return; }
+    var html = "数据更新时间：<b>" + esc(d.updated || "-") + "</b> · 共 <b>" + (d.items || []).length + "</b> 部";
+    if (Array.isArray(d.stats) && d.stats.length) {
+      html += "<br>各源抓取结果：";
+      d.stats.forEach(function (s) {
+        html += "<br>· <b>" + esc(s.name) + "</b>：" + (s.items || 0) + " 部（" + (s.pages || 0) + " 页）" +
+          (s.error ? ' <span class="err">' + esc(s.error) + "</span>" : "") +
+          (s.api ? '<span style="color:#5f6880"> · ' + esc(s.api) + "</span>" : "");
+      });
+    }
+    statEl.innerHTML = html;
+  }
+
+  function validate() {
+    if (!sources.length) return "至少保留一个地址";
+    var seen = {};
+    for (var i = 0; i < sources.length; i++) {
+      var s = sources[i];
+      s.name = (s.name || "").trim() || ("源" + (i + 1));
+      s.api = (s.api || "").trim().replace(/\/+$/, "");
+      s.pages = Math.max(1, Math.min(40, parseInt(s.pages, 10) || 10));
+      if (!/^https?:\/\//i.test(s.api)) return "第 " + (i + 1) + " 个地址不是有效的 http(s) 链接";
+      if (seen[s.api]) return "地址重复：" + s.api;
+      seen[s.api] = true;
+    }
+    return "";
+  }
+
+  function saveSources() {
+    if (busy) return;
+    var err = validate();
+    if (err) { log(err, "err"); return; }
+    var t = getToken();
+    if (!t) { log("请先填写并保存 GitHub 令牌", "err"); tokenEl.focus(); return; }
+    busy = true;
+    $("saveBtn").disabled = true;
+    resetLog();
+    renderRows();
+    var payload = {
+      sources: sources.map(function (s) { return { name: s.name, api: s.api, pages: s.pages, enabled: s.enabled !== false }; }),
+      updatedAt: new Date().toISOString()
+    };
+    log("正在保存 " + sources.length + " 个地址到仓库…");
+    gh("/contents/docs/data/sources.json").then(function (cur) {
+      if (cur && cur.sha) remoteSha = cur.sha;
+      var body = {
+        message: "chore(sources): update sources (" + sources.length + ") " + new Date().toISOString(),
+        content: b64encode(JSON.stringify(payload, null, 2) + "\n"),
+        branch: BRANCH
+      };
+      if (remoteSha) body.sha = remoteSha;
+      return gh("/contents/docs/data/sources.json", "PUT", body);
+    }).then(function (res) {
+      remoteSha = res && res.content ? res.content.sha : remoteSha;
+      log("配置已保存，GitHub Actions 已开始重新抓取…", "ok");
+      return waitNewData();
+    }).catch(function (e) {
+      var m = e.message || String(e);
+      if (/Bad credentials/i.test(m)) m = "令牌无效或已过期";
+      else if (/Resource not accessible/i.test(m)) m = "令牌没有该仓库 Contents 写权限";
+      log("保存失败：" + m, "err");
+    }).then(function () {
+      busy = false;
+      $("saveBtn").disabled = false;
+    });
+  }
+
+  function fetchListViaApi() {
+    return gh("/contents/docs/data/list.json").then(function (cur) {
+      if (!cur || !cur.content) return null;
+      return JSON.parse(b64decode(cur.content));
+    });
+  }
+
+  function waitNewData() {
+    return new Promise(function (resolve) {
+      var tries = 0, maxTries = 60;
+      function tick() {
+        tries++;
+        fetchListViaApi().then(function (d) {
+          if (d && d.updated && d.updated !== oldUpdated) {
+            oldUpdated = d.updated;
+            renderStat(d);
+            log("抓取完成：" + (d.items || []).length + " 部影片，" + d.updated + " 更新。页面约 1 分钟后生效。", "ok");
+            resolve();
+            return;
+          }
+          if (tries >= maxTries) {
+            log("已等待 5 分钟仍未检测到新数据。抓取可能仍在进行或源接口失败，可稍后点“重新读取仓库配置”查看。", "err");
+            resolve();
+            return;
+          }
+          log("抓取中，已等待 " + (tries * 5) + " 秒…");
+          setTimeout(tick, 5000);
+        }).catch(function () {
+          if (tries >= maxTries) { resolve(); return; }
+          setTimeout(tick, 5000);
+        });
+      }
+      setTimeout(tick, 5000);
+    });
+  }
+
+  $("addRow").addEventListener("click", function () {
+    sources.push({ name: "", api: "", pages: 10, enabled: true });
+    renderRows();
+  });
+  $("saveToken").addEventListener("click", function () {
+    var t = getToken();
+    log(t ? "令牌已保存在本浏览器" : "令牌为空，已清除", t ? "ok" : "");
+  });
+  $("saveBtn").addEventListener("click", saveSources);
+  $("reloadBtn").addEventListener("click", function () { resetLog(); loadAll(); });
+
+  loadAll();
+})();
+</script>
+</body>
+</html>

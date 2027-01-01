@@ -1,0 +1,11 @@
+{
+  "sources": [
+    {
+      "name": "360资源",
+      "api": "https://360zy.com/api.php/provide/vod",
+      "pages": 30,
+      "enabled": true
+    }
+  ],
+  "updatedAt": ""
+}

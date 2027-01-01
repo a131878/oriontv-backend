@@ -32,6 +32,7 @@ main{padding:0 14px 30px;min-height:60vh}
 .poster .ph{display:none;padding:6px;text-align:center;color:#5d6a85;font-size:12px;word-break:break-all}
 .poster.noimg img{display:none}
 .poster.noimg .ph{display:block}
+.poster .srcb{position:absolute;left:5px;top:5px;max-width:75%;padding:1px 6px;border-radius:6px;background:rgba(0,0,0,.62);color:#fff;font-size:10px;line-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;z-index:1}
 .card h3{margin:6px 0 2px;font-size:13px;font-weight:500;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-all}
 .card .r{color:var(--sub);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .more{display:flex;justify-content:center;padding:22px 0}
@@ -50,6 +51,14 @@ video{width:100%;max-height:56vh;background:#000;display:block}
 .ep{text-align:center;padding:9px 4px;border-radius:8px;background:var(--panel);border:1px solid var(--line);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;color:var(--txt)}
 .ep.on{background:var(--acc);border-color:var(--acc);color:#fff}
 .ep:active{opacity:.7}
+.srcbar{display:none;gap:7px;overflow-x:auto;padding:0 14px 8px;scrollbar-width:none}
+.srcbar::-webkit-scrollbar{display:none}
+.srcbar.on{display:flex}
+.schip{flex:0 0 auto;padding:4px 11px;border-radius:14px;border:1px solid var(--line);background:transparent;color:var(--sub);font-size:12px;cursor:pointer}
+.schip.on{border-color:var(--acc);color:var(--acc);font-weight:600}
+.paddr{display:flex;align-items:center;gap:8px;padding:6px 12px;background:#0b0d12;color:var(--sub);font-size:11px;border-bottom:1px solid #1a1f2c}
+.paddr span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.paddr button{flex:0 0 auto;background:var(--panel);border:1px solid var(--line);color:var(--txt);border-radius:10px;padding:3px 10px;font-size:11px;cursor:pointer}
 </style>
 </head>
 <body>
@@ -62,19 +71,21 @@ video{width:100%;max-height:56vh;background:#000;display:block}
     </div>
   </div>
   <div id="tabs"></div>
+  <div id="srcbar" class="srcbar"></div>
 </header>
 <main>
   <div id="grid" class="grid"></div>
   <div id="empty" class="empty" style="display:none">没有找到内容</div>
   <div class="more" id="moreWrap" style="display:none"><button id="more">加载更多</button></div>
 </main>
-<footer>数据每 2 小时自动更新 · <span id="upd"></span></footer>
+<footer>数据每 2 小时自动更新 · <span id="upd"></span> · <a href="admin.html" style="color:#5f6880;text-decoration:none">源管理</a></footer>
 
 <div id="player" class="player">
   <div class="ptop">
     <button id="back">← 返回</button>
     <div class="ptitle" id="ptitle"></div>
   </div>
+  <div class="paddr"><span id="purl"></span><button id="pcopy">复制地址</button></div>
   <div class="vwrap"><video id="video" controls playsinline webkit-playsinline preload="metadata"></video></div>
   <div class="epbar"><span>选集</span><span id="epinfo"></span></div>
   <div class="eps" id="eps"></div>
@@ -83,7 +94,7 @@ video{width:100%;max-height:56vh;background:#000;display:block}
 <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
 <script>
 (function () {
-  var DATA = null, items = [], curGroup = 0, kw = "", shown = 0, PAGE = 48;
+  var DATA = null, items = [], curGroup = 0, curSrc = "", kw = "", shown = 0, PAGE = 48;
   var current = null, currentEp = 0, hls = null, saveTimer = 0;
 
   var $ = function (id) { return document.getElementById(id); };
@@ -94,6 +105,7 @@ video{width:100%;max-height:56vh;background:#000;display:block}
     var k = kw.trim().toLowerCase();
     return items.filter(function (it) {
       if (curGroup && it.g !== curGroup) return false;
+      if (curSrc && (it.s || "") !== curSrc) return false;
       if (!k) return true;
       return it.t.toLowerCase().indexOf(k) !== -1 || (it.c || "").toLowerCase().indexOf(k) !== -1;
     });
@@ -101,7 +113,8 @@ video{width:100%;max-height:56vh;background:#000;display:block}
 
   function posterHtml(it) {
     var pic = it.p || "";
-    return '<div class="poster"><img loading="lazy" referrerpolicy="no-referrer" src="' + pic + '" alt="" onerror="this.parentNode.classList.add(\'noimg\')"><span class="ph">' + esc(it.t) + "</span></div>";
+    var badge = it.s ? '<span class="srcb">' + esc(it.s) + "</span>" : "";
+    return '<div class="poster">' + badge + '<img loading="lazy" referrerpolicy="no-referrer" src="' + pic + '" alt="" onerror="this.parentNode.classList.add(\'noimg\')"><span class="ph">' + esc(it.t) + "</span></div>";
   }
 
   function esc(s) {
@@ -148,6 +161,33 @@ video{width:100%;max-height:56vh;background:#000;display:block}
     });
   }
 
+  function renderSrcBar() {
+    var bar = $("srcbar");
+    var names = [];
+    items.forEach(function (it) {
+      if (it.s && names.indexOf(it.s) === -1) names.push(it.s);
+    });
+    if (names.length < 2) {
+      bar.classList.remove("on");
+      bar.innerHTML = "";
+      return;
+    }
+    bar.classList.add("on");
+    var html = '<span class="schip' + (curSrc === "" ? " on" : "") + '" data-s="">全部来源</span>';
+    names.forEach(function (n) {
+      html += '<span class="schip' + (curSrc === n ? " on" : "") + '" data-s="' + esc(n) + '">' + esc(n) + "</span>";
+    });
+    bar.innerHTML = html;
+    Array.prototype.forEach.call(bar.children, function (el) {
+      el.addEventListener("click", function () {
+        curSrc = el.dataset.s || "";
+        renderSrcBar();
+        render(true);
+        window.scrollTo(0, 0);
+      });
+    });
+  }
+
   function saveProgress(force) {
     if (!current) return;
     var now = Date.now();
@@ -174,6 +214,7 @@ video{width:100%;max-height:56vh;background:#000;display:block}
       el.classList.toggle("on", i === idx);
     });
     epinfo.textContent = "第 " + (idx + 1) + " / " + it.e.length + " 集";
+    $("purl").textContent = "来源：" + (it.s || "默认") + " · " + ep[1];
     if (hls) { try { hls.destroy(); } catch (e) {} hls = null; }
     video.pause();
     if (window.Hls && Hls.isSupported()) {
@@ -229,6 +270,25 @@ video{width:100%;max-height:56vh;background:#000;display:block}
   }
 
   $("back").addEventListener("click", closePlayer);
+  $("pcopy").addEventListener("click", function () {
+    var txt = (current && current.e[currentEp]) ? current.e[currentEp][1] : "";
+    if (!txt) return;
+    var done = function () {
+      var b = $("pcopy");
+      b.textContent = "已复制";
+      setTimeout(function () { b.textContent = "复制地址"; }, 1500);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt).then(done).catch(function () {});
+    } else {
+      var ta = document.createElement("textarea");
+      ta.value = txt;
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); done(); } catch (e) {}
+      document.body.removeChild(ta);
+    }
+  });
   video.addEventListener("timeupdate", function () { saveProgress(false); });
   video.addEventListener("pause", function () { saveProgress(true); });
   video.addEventListener("ended", function () {
@@ -246,8 +306,9 @@ video{width:100%;max-height:56vh;background:#000;display:block}
     items = d.items || [];
     $("upd").textContent = (d.updated || "").replace("UTC", "") + " 更新 · " + items.length + " 部";
     renderTabs();
+    renderSrcBar();
     render(true);
-    var m = /#v=(\d+)/.exec(location.hash || "");
+    var m = /#v=([\w-]+)/.exec(location.hash || "");
     if (m) {
       var it = items.filter(function (x) { return x.i === m[1]; })[0];
       if (it) openItem(it);
