@@ -88,13 +88,15 @@ pre.log{background:#0d111a;border:1px solid var(--line);border-radius:8px;paddin
 
   tokenEl.value = localStorage.getItem(TOKEN_KEY) || "";
 
+  var firstLog = true;
   function log(msg, cls) {
     var t = new Date().toLocaleTimeString();
-    logEl.innerHTML += (logEl.textContent && logEl.textContent !== "就绪" ? "\n" : "") +
-      '<span class="' + (cls || "") + '">[' + t + '] ' + esc(msg) + "</span>";
+    if (firstLog) { logEl.textContent = ""; firstLog = false; }
+    else { logEl.innerHTML += "\n"; }
+    logEl.innerHTML += '<span class="' + (cls || "") + '">[' + t + '] ' + esc(msg) + "</span>";
     logEl.scrollTop = logEl.scrollHeight;
   }
-  function resetLog() { logEl.textContent = ""; }
+  function resetLog() { logEl.textContent = ""; firstLog = false; }
   function esc(s) {
     return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
