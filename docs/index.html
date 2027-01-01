@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<meta name="theme-color" content="#0b0d12" />
+<title>OrionTV 在线播放</title>
+<style>
+:root{--bg:#0b0d12;--panel:#141824;--line:#232838;--txt:#e8ebf2;--sub:#8b93a7;--acc:#e5484d}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif}
+header{position:sticky;top:0;z-index:20;background:linear-gradient(#0b0d12 70%,rgba(11,13,18,0));padding:10px 14px 4px}
+.top{display:flex;align-items:center;gap:10px}
+.brand{font-weight:800;font-size:18px;letter-spacing:.5px;white-space:nowrap}
+.brand small{color:var(--sub);font-weight:500;font-size:12px;margin-left:4px}
+.search{flex:1;position:relative}
+.search input{width:100%;height:36px;border-radius:18px;border:1px solid var(--line);background:var(--panel);color:var(--txt);padding:0 34px 0 14px;outline:none;font-size:14px}
+.search input:focus{border-color:var(--acc)}
+.search button{position:absolute;right:4px;top:4px;width:28px;height:28px;border:0;background:transparent;color:var(--sub);font-size:15px;cursor:pointer}
+#tabs{display:flex;gap:8px;overflow-x:auto;padding:8px 14px 8px;scrollbar-width:none}
+#tabs::-webkit-scrollbar{display:none}
+.tab{flex:0 0 auto;padding:6px 14px;border-radius:16px;border:1px solid var(--line);background:var(--panel);color:var(--sub);font-size:13px;cursor:pointer}
+.tab.on{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
+main{padding:0 14px 30px;min-height:60vh}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+@media(min-width:600px){.grid{grid-template-columns:repeat(4,1fr);gap:14px}}
+@media(min-width:900px){.grid{grid-template-columns:repeat(6,1fr)}}
+@media(min-width:1200px){.grid{grid-template-columns:repeat(8,1fr)}}
+.card{cursor:pointer;min-width:0}
+.poster{position:relative;width:100%;aspect-ratio:2/3;border-radius:8px;overflow:hidden;background:#1b2233;display:flex;align-items:center;justify-content:center}
+.poster img{width:100%;height:100%;object-fit:cover;display:block;background:#1b2233}
+.poster .ph{display:none;padding:6px;text-align:center;color:#5d6a85;font-size:12px;word-break:break-all}
+.poster.noimg img{display:none}
+.poster.noimg .ph{display:block}
+.card h3{margin:6px 0 2px;font-size:13px;font-weight:500;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-all}
+.card .r{color:var(--sub);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.more{display:flex;justify-content:center;padding:22px 0}
+.more button{padding:10px 26px;border-radius:20px;border:1px solid var(--line);background:var(--panel);color:var(--txt);font-size:14px;cursor:pointer}
+footer{padding:8px 14px 34px;color:#5f6880;font-size:12px;text-align:center}
+.empty,.loading{padding:70px 0;text-align:center;color:var(--sub);font-size:14px}
+.player{position:fixed;inset:0;z-index:50;background:#000;display:none;flex-direction:column}
+.player.on{display:flex}
+.ptop{display:flex;align-items:center;gap:10px;padding:10px 12px;background:#0b0d12}
+.ptop button{background:var(--panel);border:1px solid var(--line);color:var(--txt);border-radius:16px;padding:6px 14px;font-size:13px;cursor:pointer;white-space:nowrap}
+.ptitle{flex:1;font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.vwrap{background:#000;width:100%;flex:0 0 auto}
+video{width:100%;max-height:56vh;background:#000;display:block}
+.epbar{padding:10px 14px 4px;color:var(--sub);font-size:12px;display:flex;justify-content:space-between;gap:10px}
+.eps{flex:1;overflow-y:auto;padding:6px 12px 26px;display:grid;grid-template-columns:repeat(auto-fill,minmax(88px,1fr));gap:8px;align-content:start;-webkit-overflow-scrolling:touch}
+.ep{text-align:center;padding:9px 4px;border-radius:8px;background:var(--panel);border:1px solid var(--line);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;color:var(--txt)}
+.ep.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.ep:active{opacity:.7}
+</style>
+</head>
+<body>
+<header>
+  <div class="top">
+    <div class="brand">OrionTV<small>在线播放</small></div>
+    <div class="search">
+      <input id="q" placeholder="搜索片名" autocomplete="off" enterkeyhint="search" />
+      <button id="qc" aria-label="清除">✕</button>
+    </div>
+  </div>
+  <div id="tabs"></div>
+</header>
+<main>
+  <div id="grid" class="grid"></div>
+  <div id="empty" class="empty" style="display:none">没有找到内容</div>
+  <div class="more" id="moreWrap" style="display:none"><button id="more">加载更多</button></div>
+</main>
+<footer>数据每 2 小时自动更新 · <span id="upd"></span></footer>
+
+<div id="player" class="player">
+  <div class="ptop">
+    <button id="back">← 返回</button>
+    <div class="ptitle" id="ptitle"></div>
+  </div>
+  <div class="vwrap"><video id="video" controls playsinline webkit-playsinline preload="metadata"></video></div>
+  <div class="epbar"><span>选集</span><span id="epinfo"></span></div>
+  <div class="eps" id="eps"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
+<script>
+(function () {
+  var DATA = null, items = [], curGroup = 0, kw = "", shown = 0, PAGE = 48;
+  var current = null, currentEp = 0, hls = null, saveTimer = 0;
+
+  var $ = function (id) { return document.getElementById(id); };
+  var grid = $("grid"), tabs = $("tabs"), q = $("q"), qc = $("qc");
+  var player = $("player"), video = $("video"), epsEl = $("eps"), ptitle = $("ptitle"), epinfo = $("epinfo");
+
+  function filterItems() {
+    var k = kw.trim().toLowerCase();
+    return items.filter(function (it) {
+      if (curGroup && it.g !== curGroup) return false;
+      if (!k) return true;
+      return it.t.toLowerCase().indexOf(k) !== -1 || (it.c || "").toLowerCase().indexOf(k) !== -1;
+    });
+  }
+
+  function posterHtml(it) {
+    var pic = it.p || "";
+    return '<div class="poster"><img loading="lazy" referrerpolicy="no-referrer" src="' + pic + '" alt="" onerror="this.parentNode.classList.add(\'noimg\')"><span class="ph">' + esc(it.t) + "</span></div>";
+  }
+
+  function esc(s) {
+    return String(s || "").replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+
+  function render(reset) {
+    var arr = filterItems();
+    if (reset) { shown = 0; grid.innerHTML = ""; }
+    var end = Math.min(arr.length, shown + PAGE);
+    var frag = document.createDocumentFragment();
+    for (var i = shown; i < end; i++) {
+      var it = arr[i];
+      var d = document.createElement("div");
+      d.className = "card";
+      d.dataset.idx = i;
+      d.innerHTML = posterHtml(it) + "<h3>" + esc(it.t) + "</h3><div class=\"r\">" + esc((it.r || "") + (it.y ? " · " + it.y : "")) + "</div>";
+      d.addEventListener("click", (function (item) {
+        return function () { openItem(item); };
+      })(it));
+      frag.appendChild(d);
+    }
+    grid.appendChild(frag);
+    shown = end;
+    $("empty").style.display = arr.length === 0 ? "block" : "none";
+    $("moreWrap").style.display = end < arr.length ? "flex" : "none";
+  }
+
+  function renderTabs() {
+    var html = '<div class="tab' + (curGroup === 0 ? " on" : "") + '" data-g="0">全部</div>';
+    (DATA.groups || []).forEach(function (g) {
+      html += '<div class="tab' + (curGroup === g.id ? " on" : "") + '" data-g="' + g.id + '">' + esc(g.name) + "</div>";
+    });
+    tabs.innerHTML = html;
+    Array.prototype.forEach.call(tabs.children, function (el) {
+      el.addEventListener("click", function () {
+        curGroup = parseInt(el.dataset.g, 10) || 0;
+        renderTabs();
+        render(true);
+        window.scrollTo(0, 0);
+      });
+    });
+  }
+
+  function saveProgress(force) {
+    if (!current) return;
+    var now = Date.now();
+    if (!force && now - saveTimer < 4000) return;
+    saveTimer = now;
+    try {
+      localStorage.setItem("ovp:" + current.i, JSON.stringify({ e: currentEp, t: video.currentTime || 0 }));
+    } catch (e) {}
+  }
+
+  function loadProgress(it) {
+    try {
+      var r = JSON.parse(localStorage.getItem("ovp:" + it.i) || "null");
+      if (r && typeof r.e === "number" && r.e < it.e.length) return r;
+    } catch (e) {}
+    return null;
+  }
+
+  function playEpisode(it, idx, seekTo) {
+    var ep = it.e[idx];
+    if (!ep) return;
+    currentEp = idx;
+    Array.prototype.forEach.call(epsEl.children, function (el, i) {
+      el.classList.toggle("on", i === idx);
+    });
+    epinfo.textContent = "第 " + (idx + 1) + " / " + it.e.length + " 集";
+    if (hls) { try { hls.destroy(); } catch (e) {} hls = null; }
+    video.pause();
+    if (window.Hls && Hls.isSupported()) {
+      hls = new Hls({ maxBufferLength: 30, backBufferLength: 30 });
+      hls.loadSource(ep[1]);
+      hls.attachMedia(video);
+      hls.on(Hls.Events.ERROR, function (ev, d) {
+        if (!d || !d.fatal) return;
+        if (d.type === Hls.ErrorTypes.NETWORK_ERROR) { try { hls.startLoad(); } catch (e) {} }
+        else if (d.type === Hls.ErrorTypes.MEDIA_ERROR) { try { hls.recoverMediaError(); } catch (e) {} }
+      });
+    } else {
+      video.src = ep[1];
+    }
+    if (seekTo && seekTo > 3) {
+      var onMeta = function () {
+        video.removeEventListener("loadedmetadata", onMeta);
+        try { video.currentTime = seekTo; } catch (e) {}
+      };
+      video.addEventListener("loadedmetadata", onMeta);
+    }
+    video.play().catch(function () {});
+    saveProgress(true);
+  }
+
+  function openItem(it) {
+    current = it;
+    ptitle.textContent = it.t;
+    var prog = loadProgress(it);
+    var startEp = prog ? prog.e : 0;
+    epsEl.innerHTML = "";
+    it.e.forEach(function (ep, i) {
+      var b = document.createElement("div");
+      b.className = "ep";
+      b.textContent = ep[0] || ("第" + (i + 1) + "集");
+      b.addEventListener("click", function () { playEpisode(it, i); });
+      epsEl.appendChild(b);
+    });
+    player.classList.add("on");
+    document.body.style.overflow = "hidden";
+    try { history.replaceState(null, "", "#v=" + it.i); } catch (e) {}
+    playEpisode(it, startEp, prog ? prog.t : 0);
+  }
+
+  function closePlayer() {
+    saveProgress(true);
+    if (hls) { try { hls.destroy(); } catch (e) {} hls = null; }
+    try { video.pause(); video.removeAttribute("src"); video.load(); } catch (e) {}
+    player.classList.remove("on");
+    document.body.style.overflow = "";
+    current = null;
+    try { history.replaceState(null, "", location.pathname); } catch (e) {}
+  }
+
+  $("back").addEventListener("click", closePlayer);
+  video.addEventListener("timeupdate", function () { saveProgress(false); });
+  video.addEventListener("pause", function () { saveProgress(true); });
+  video.addEventListener("ended", function () {
+    if (current && currentEp + 1 < current.e.length) playEpisode(current, currentEp + 1);
+  });
+
+  q.addEventListener("input", function () { kw = q.value; render(true); });
+  qc.addEventListener("click", function () { q.value = ""; kw = ""; render(true); q.focus(); });
+  $("more").addEventListener("click", function () { render(false); });
+
+  window.addEventListener("beforeunload", function () { saveProgress(true); });
+
+  fetch("data/list.json").then(function (r) { return r.json(); }).then(function (d) {
+    DATA = d;
+    items = d.items || [];
+    $("upd").textContent = (d.updated || "").replace("UTC", "") + " 更新 · " + items.length + " 部";
+    renderTabs();
+    render(true);
+    var m = /#v=(\d+)/.exec(location.hash || "");
+    if (m) {
+      var it = items.filter(function (x) { return x.i === m[1]; })[0];
+      if (it) openItem(it);
+    }
+  }).catch(function () {
+    $("empty").style.display = "block";
+    $("empty").textContent = "数据加载失败，请刷新重试";
+  });
+})();
+</script>
+</body>
+</html>
