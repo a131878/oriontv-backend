@@ -10,6 +10,15 @@
 
 ---
 
+## 下载 APP（APK）
+
+- 最新完美版：**OrionTV v9.1（播放自动选最快）**
+- 下载地址：<https://github.com/a131878/oriontv-backend/releases/download/v9.1-apk/OrionTV-v9.1.apk>
+- 大小 67 MB，SHA-256 `292a4f26fc43f1fd0105e5c2fada79a66a2b9132e33e9505fef3e509428bec3e`
+- 签名不变，可直接覆盖安装旧版本
+
+---
+
 ## 一键安装（root 执行）
 
 **推荐（下载后执行，最稳）：**
