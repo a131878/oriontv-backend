@@ -28,6 +28,15 @@
 
 ---
 
+## 源管理后台
+
+- 地址：https://a131878.github.io/oriontv-backend/admin.html
+- 可添加/删除多个采集接口地址、设置每个源的抓取页数、启用/禁用
+- 保存后自动触发 GitHub Actions 重新抓取，播放页按源筛选，播放时直连源地址并显示当前播放地址
+- 登录方式：粘贴 GitHub Fine-grained Token（仅本仓库 Contents: Read and write 权限），令牌只保存在本机浏览器
+
+---
+
 ## 一键安装（root 执行）
 
 **推荐（下载后执行，最稳）：**
